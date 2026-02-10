@@ -1,0 +1,47 @@
+---
+- name: Validate nginx container (no changes)
+  hosts: local
+  gather_facts: false
+
+  vars:
+    external_port: 8080
+    container_name: "nginx_td"
+
+  tasks:
+    - name: Check HTTP responds on localhost
+      ansible.builtin.uri:
+        url: "http://localhost:{{ external_port }}"
+        status_code: 200
+      register: http_check
+
+    - name: Inspect container (docker)
+      ansible.builtin.command: "docker inspect {{ container_name }}"
+      register: inspect_out
+      changed_when: false
+
+    - name: Parse inspect JSON
+      ansible.builtin.set_fact:
+        inspect_json: "{{ (inspect_out.stdout | from_json)[0] }}"
+      changed_when: false
+
+    - name: Check container is running
+      ansible.builtin.assert:
+        that:
+          - inspect_json.State.Running == true
+        fail_msg: "Container is NOT running"
+        success_msg: "Container is running"
+
+    - name: Check port mapping includes expected external port
+      ansible.builtin.assert:
+        that:
+          - inspect_json.NetworkSettings.Ports['80/tcp'] is defined
+          - (inspect_json.NetworkSettings.Ports['80/tcp'] | map(attribute='HostPort') | list) is contains(external_port | string)
+        fail_msg: "Expected port {{ external_port }} is NOT mapped to container 80"
+        success_msg: "Port mapping OK"
+
+    - name: Check restart policy is always
+      ansible.builtin.assert:
+        that:
+          - inspect_json.HostConfig.RestartPolicy.Name == "always"
+        fail_msg: "Restart policy is NOT 'always'"
+        success_msg: "Restart policy OK (always)"
